@@ -1,0 +1,11 @@
+Mirage
+Copyright 2026 Leyukaka
+
+This product is licensed under the Apache License, Version 2.0.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Mirage is a defensive honeypot. It does not perform offensive actions,
+hack-back, or return real credentials. Canary tokens, when a later version
+mints them, are generated at runtime and are not part of this source tree.
