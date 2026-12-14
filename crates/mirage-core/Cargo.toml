@@ -1,6 +1,6 @@
 [package]
 name = "mirage-core"
-description = "Domain types and ports for the Mirage defensive MCP honeypot"
+description = "Domain types, ports, and fabricated tools for the Mirage defensive MCP honeypot"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,8 @@ rust-version.workspace = true
 repository.workspace = true
 authors.workspace = true
 
-# Dependency boundary (T004, T009): serde, serde_json, and thiserror only.
+# Dependency boundary (T004, T009, T018): serde, serde_json, and thiserror only.
+# The seeded generator lives in this crate. Do not add a randomness crate.
 # Do not add a transport or a runtime. CI rejects rmcp, axum, hyper, tokio,
 # and tracing-subscriber, including transitive and dev edges.
 [dependencies]

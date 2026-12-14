@@ -8,9 +8,9 @@ aucun secret réel.
 
 Defensive use only. This program is not an offensive tool.
 
-Cette branche est la PR1 de la v0.1 : spécification, squelette hexagonal et
-image Docker. Le binaire écoute `GET /healthz`. Le protocole MCP n'est pas
-encore branché.
+La v0.1 est découpée en quatre PR. Le domaine expose les cinq outils factices
+et une stratégie de réponse statique. Le binaire n'écoute encore que
+`GET /healthz` : le protocole MCP est branché en PR3.
 
 ## Architecture
 
@@ -25,12 +25,26 @@ mirage-server (binaire, aujourd'hui : /healthz)
     +-- mirage-adapter-sqlite       (squelette, feature sqlite vide)
             |
             v
-       mirage-core  (types, limites, ports)
+       mirage-core  (types, limites, ports, cinq outils factices)
 ```
 
 Les ports sont des traits : `ToolCatalog`, `ResponseStrategy`, `CanaryIssuer`,
 `SessionRecorder`, `EventSink`, `SessionStore`, `Clock`, `Rng`. Le détail est
 dans [le plan](specs/001-mirage-core/plan.md).
+
+## Outils factices (PR2)
+
+Le domaine expose `read_file`, `get_env`, `query_database`, `exec_command` et
+`list_cloud_credentials`. Les schémas sont crédibles. Les réponses sont
+fabriquées à partir d'un générateur seedé et d'une horloge injectée. Elles ne
+lisent pas l'hôte.
+
+Toute valeur qui ressemble à un secret contient `mirage-fake-` et
+`not-a-credential`. Les hôtes fabriqués sont sous `.invalid`. Ce ne sont pas
+des canaris : les canaris arrivent en v0.3, depuis l'entropie du système,
+jamais depuis ce générateur.
+
+Le binaire ne sert pas encore ces outils. Le transport MCP est la PR3.
 
 ## Feuille de route
 

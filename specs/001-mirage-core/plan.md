@@ -41,7 +41,7 @@ donc le sens des flèches est compilé.
 
 | Crate | Rôle en PR1 | Dépendances directes |
 | --- | --- | --- |
-| `mirage-core` | Types, erreurs, limites, traits, tests | `serde` =1.0.230, `serde_json` =1.0.157, `thiserror` =2.0.21 |
+| `mirage-core` | Types, erreurs, limites, traits, catalogue, stratégie statique, RNG seedé, tests | `serde` =1.0.230, `serde_json` =1.0.157, `thiserror` =2.0.21 |
 | `mirage-adapter-mcp` | Squelette `McpTransport` | `mirage-core` |
 | `mirage-adapter-telemetry` | `TracingEventSink` qui renvoie `NotImplemented` | `mirage-core` |
 | `mirage-adapter-sqlite` | `SqliteSessionStore`, feature `sqlite` vide | `mirage-core` |
@@ -165,8 +165,26 @@ ne tire aucune crate.
    sont prêts pour ne pas refaire l'image quand la PR4 ajoutera le fichier.
 9. **Niveau de log fermé** plutôt qu'une `EnvFilter` arbitraire. Voir §4.
 
-## 7. Hors de cette PR
+## 7. Hors de la PR1
 
-Pas d'outils MCP, pas de `rmcp`, pas de fichier de session, pas de canari
-émis, pas d'image poussée, pas de déploiement. L'opérateur construit et lance
-lui-même, en suivant [docs/DEPLOY.md](../../docs/DEPLOY.md).
+La PR1 ne contient pas d'outils MCP, pas de `rmcp`, pas de fichier de session,
+pas de canari émis, pas d'image poussée, pas de déploiement. La PR2 ajoute le
+catalogue et la stratégie dans `mirage-core` (section 8) sans les exposer sur
+le réseau. L'opérateur construit et lance lui-même, en suivant
+[docs/DEPLOY.md](../../docs/DEPLOY.md).
+
+## 8. Placement de la PR2
+
+Le catalogue, les cinq outils, `StaticResponseStrategy`, `FixedClock` et
+`SeededRng` vivent dans `mirage-core`. Pas de sixième crate : ce plan en fige
+cinq. Aucune dépendance nouvelle. Le générateur est un xoshiro256** seedé par
+SplitMix64, dans le domaine, sans crate `rand` et sans ChaCha. Un flux ChaCha
+se lirait comme un CSPRNG, alors que ce port est interdit pour les canaris.
+`SeededRng::MAY_MINT_CANARIES` est `false`. `CanaryIssuer` (v0.3) lira
+l'entropie du système.
+
+`FixedClock` n'est pas l'horloge du système. Celle-ci reste un adaptateur de
+la PR4. La stratégie statique ne bloque pas. Les JSON fabriqués portent
+`next_page_token: null` et, pour un SQL rejeté, `retryable: false`. Une
+stratégie v0.2 (tarpit, page sans fin, erreur qui se relance) sera un autre
+type sur le même trait `ResponseStrategy`, choisi par `mirage-server`.

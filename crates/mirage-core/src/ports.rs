@@ -6,9 +6,10 @@
 //!
 //! # Randomness
 //!
-//! [`Rng`] is a deterministic hook for decoy bytes in tests. A canary must
-//! be minted by [`CanaryIssuer`] from operating-system entropy. Wiring a
-//! seeded [`Rng`] into [`CanaryIssuer`] would make the tripwire predictable.
+//! [`Rng`] is a deterministic hook for decoy bytes. The v0.1 implementation
+//! is [`crate::SeededRng`]. A canary must be minted by [`CanaryIssuer`] from
+//! operating-system entropy. Wiring a seeded [`Rng`] into [`CanaryIssuer`]
+//! would make the tripwire predictable.
 
 use crate::error::Error;
 use crate::ids::{CanaryToken, SessionId, ToolName};
@@ -63,9 +64,10 @@ pub trait Clock: Send + Sync {
     fn unix_ms(&self) -> u64;
 }
 
-/// Deterministic byte source for decoy data and tests.
+/// Deterministic byte source for decoy data.
 ///
 /// Not a cryptographic generator. Do not use it to mint canaries.
+/// [`crate::SeededRng::MAY_MINT_CANARIES`] is `false`.
 pub trait Rng: Send + Sync {
     /// Next `u64` from the sequence.
     fn next_u64(&self) -> u64;
