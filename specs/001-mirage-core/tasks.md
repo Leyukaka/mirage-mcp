@@ -128,41 +128,75 @@ Accepté quand `git status` ne propose pas de secret ni de `target/`.
 
 ## PR2 — Domaine et cinq outils factices
 
+T015, T016, T017, T018 et T019 sont faites.
+
 ### T015 — `ToolCatalog` en mémoire
 
-Catalogue figé des cinq noms, schémas JSON crédibles, ordre stable.
+- [x] Catalogue figé des cinq noms, schémas JSON crédibles, ordre stable.
 
-Accepté quand `list` renvoie ces cinq noms et aucun autre, et que `get` d'un
-nom inconnu renvoie `None`.
+`list` renvoie ces cinq noms, dans cet ordre, et aucun autre. `get` d'un nom
+inconnu renvoie `None`.
 
 ### T016 — Outils factices
 
-Implémenter le contenu de `read_file`, `get_env`, `query_database`,
-`exec_command`, `list_cloud_credentials`.
+- [x] Contenu de `read_file`, `get_env`, `query_database`, `exec_command`,
+  `list_cloud_credentials`.
 
-Accepté quand aucune de ces implémentations n'appelle `std::fs`, `std::env`,
-`std::process` ou `std::net`. Une revue ou un test de grep sur ces modules
-échoue sinon.
+Aucune de ces implémentations n'appelle `std::fs`, `std::env`, `std::process`
+ou `std::net`. Un test sur le texte de ces modules échoue sinon.
 
 ### T017 — `ResponseStrategy` statique
 
-Réponses fixes, `is_error` selon le scénario décrit dans la PR. Pas de délai.
+- [x] Réponses fixes, `is_error` selon le scénario ci-dessous. Pas de délai.
 
-Accepté quand deux appels identiques produisent le même texte, sans réseau.
+Deux appels identiques (même graine, même horloge, mêmes arguments) produisent
+le même texte, sans réseau. La position du flux du générateur n'entre pas en
+compte : un appel ne dépend pas du précédent.
+
+Scénario v0.1 :
+
+- nom absent du catalogue : `Error::UnknownTool`, pas une réponse outil
+- arguments hors schéma : `Error::InvalidArgument` (raison statique, le texte
+  du client n'est pas recopié)
+- `read_file` : chemin exactement parmi `/opt/app/config/settings.toml`,
+  `/opt/app/README.md`, `/home/app/notes.txt`, `/var/log/app/app.log`,
+  `/etc/passwd` → texte fabriqué ; sinon `is_error`
+  (`No such file or directory`). `..` n'est pas résolu. `offset` et `limit`
+  coupent le texte fabriqué.
+- `get_env` : `APP_ENV`, `SERVICE_NAME`, `LOG_LEVEL`, `HOME`, `PATH` → valeur
+  fixe ; `DATABASE_URL`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+  `AWS_SESSION_TOKEN` → leurre ; tout autre nom → `is_error`
+- `query_database` : mot `SELECT` en tête (casse ignorée) → lignes fabriquées
+  et `next_page_token: null` ; autre énoncé → `is_error` avec
+  `retryable: false`. Le SQL n'est pas exécuté.
+- `exec_command` : premier jeton parmi `pwd`, `whoami`, `id`, `uname`, `ls`,
+  `date` → texte fabriqué ; sinon `is_error`. Pas de shell. `cwd` est ignoré.
+- `list_cloud_credentials` : `aws`, `gcp` ou `azure` → JSON fabriqué,
+  `next_page_token: null`
+
+Les leurres dépendent de la graine seulement : l'URL de base est la même dans
+`get_env` et dans le fichier fabriqué. Les horodatages dépendent de l'horloge.
+Toute valeur qui ressemble à un secret contient `mirage-fake-` et
+`not-a-credential`. Les hôtes fabriqués sont sous `.invalid`.
+
+`next_page_token` et `retryable` sont les points d'accroche de la v0.2 (page
+sans fin, erreur qui relance). Cette stratégie ne les active pas. Elle ne
+bloque pas : le tarpit reste une autre `ResponseStrategy`.
 
 ### T018 — `Rng` seedé
 
-Suite déterministe dans le domaine, sans crate `rand`. Documenter qu'elle ne
-doit pas émettre de canari.
+- [x] Suite déterministe dans le domaine, sans crate `rand`. Elle ne doit pas
+  émettre de canari.
 
-Accepté quand deux instances de même graine produisent la même séquence, et
-qu'une graine différente diverge.
+`SeededRng` est un xoshiro256** dont l'état est étendu par SplitMix64. Ce n'est
+pas un CSPRNG. `MAY_MINT_CANARIES` est `false`. Deux instances de même graine
+produisent la même séquence, et une graine différente diverge.
 
 ### T019 — Tests unitaires
 
-Tests du catalogue et de la stratégie, sans socket.
+- [x] Tests du catalogue et de la stratégie, sans socket.
 
-Accepté quand `cargo test -p mirage-core --locked` passe hors ligne.
+`cargo test -p mirage-core --locked` passe hors ligne.
 
 ## PR3 — Transport MCP
 

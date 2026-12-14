@@ -36,7 +36,9 @@ spécification couvre la v0.1. Le découpage en quatre pull requests est dans
 - Pas de transport `child-process` de `rmcp`. Mirage ne lance pas de processus
   fils pour le compte du client.
 - Cette révision (PR1) ne parle pas MCP. Elle sert la santé HTTP, la spec, le
-  squelette et l'image.
+  squelette et l'image. La PR2 ajoute le catalogue et la stratégie statique
+  dans le domaine. Le binaire ne parle toujours pas MCP : le transport est la
+  PR3.
 
 ## 3. Histoires
 

@@ -10,8 +10,10 @@ Ouvrez un signalement privé GitHub sur ce dépôt : onglet **Security**, puis
 
 N'ouvrez pas d'issue publique pour un défaut non corrigé.
 
-Le fait que les outils factices (prévus dans les PR suivantes) répondent avec
-des données fabriquées est le comportement voulu, pas une vulnérabilité.
+Le fait que les outils factices répondent avec des données fabriquées est le
+comportement voulu, pas une vulnérabilité. Les valeurs qui ressemblent à un
+secret portent les marqueurs `mirage-fake-` et `not-a-credential`, et les
+hôtes fabriqués sont sous `.invalid`. Ce ne sont pas des canaris.
 
 ## Ce qui n'est pas un secret
 
