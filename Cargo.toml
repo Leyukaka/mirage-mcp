@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/mirage-core",
+    "crates/mirage-adapter-mcp",
+    "crates/mirage-adapter-telemetry",
+    "crates/mirage-adapter-sqlite",
+    "crates/mirage-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+rust-version = "1.100.1"
+repository = "https://github.com/Leyukaka/mirage-mcp"
+authors = ["Leyukaka"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+expect_used = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+# Drop file paths from backtraces. Function names stay, so a panic on the VPS
+# is still readable. The image does not embed secrets.
+strip = "debuginfo"

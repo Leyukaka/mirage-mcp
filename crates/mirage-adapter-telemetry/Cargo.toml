@@ -1,0 +1,18 @@
+[package]
+name = "mirage-adapter-telemetry"
+description = "Tracing-backed EventSink for Mirage. The subscriber stays in the binary."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+# tracing is intentionally absent until this adapter emits events.
+# tracing-subscriber is forbidden here as well: the composition root owns it.
+[dependencies]
+mirage-core = { path = "../mirage-core", version = "=0.1.0" }
+
+[lints]
+workspace = true

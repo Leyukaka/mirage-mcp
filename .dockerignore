@@ -1,0 +1,26 @@
+# Build context is the workspace manifests, the lockfile, crates/, LICENSE, and NOTICE.
+.git
+.github
+.idea
+.vscode
+.cursor
+target
+**/target
+specs
+docs
+scripts
+*.md
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.log
+logs
+docker-compose*.yml
+deny.toml
+SECURITY.md
+rust-toolchain.toml
+**/*.rs.bk

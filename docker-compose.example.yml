@@ -1,0 +1,59 @@
+# Exemple d'exécution (T012). Ce fichier n'est pas nommé docker-compose.yml :
+# `docker compose up` sans `-f` ne démarre rien.
+#
+# Le port n'est publié que sur 127.0.0.1 de l'hôte.
+# Le pont s'appelle mirage0. Avant le premier `up`, coupez la sortie :
+#   sudo iptables -C DOCKER-USER -i mirage0 -j DROP 2>/dev/null || \
+#     sudo iptables -I DOCKER-USER -i mirage0 -j DROP
+# Un réseau internal: true ne publie pas le port sur Docker 29.
+
+services:
+  mirage:
+    build: .
+    image: mirage:local
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: "1.0"
+    pids_limit: 128
+    ulimits:
+      nofile:
+        soft: 1024
+        hard: 2048
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    environment:
+      MIRAGE_LISTEN: "0.0.0.0:8080"
+      MIRAGE_LOG_LEVEL: info
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - mirage-logs:/var/log/mirage
+    networks:
+      - mirage
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/mirage", "healthcheck"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+networks:
+  mirage:
+    name: mirage-net
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: mirage0
+
+volumes:
+  mirage-logs:
