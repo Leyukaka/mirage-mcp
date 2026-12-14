@@ -1,0 +1,21 @@
+[package]
+name = "mirage-core"
+description = "Domain types and ports for the Mirage defensive MCP honeypot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+# Dependency boundary (T004, T009): serde, serde_json, and thiserror only.
+# Do not add a transport or a runtime. CI rejects rmcp, axum, hyper, tokio,
+# and tracing-subscriber, including transitive and dev edges.
+[dependencies]
+serde = { version = "=1.0.230", default-features = false, features = ["derive", "std"] }
+serde_json = "=1.0.157"
+thiserror = "=2.0.21"
+
+[lints]
+workspace = true
