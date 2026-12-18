@@ -12,15 +12,17 @@
 //!
 //! The child-process transport of `rmcp` is not enabled. Mirage does not spawn
 //! processes. Session events are operator data and are not written back to the
-//! client. This adapter does not mint canaries.
+//! client. This adapter calls [`SessionRecorder`](mirage_core::ports::SessionRecorder);
+//! it does not mint canaries.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 mod endpoint;
 mod handler;
+mod sessions;
 
-pub use endpoint::{DomainPorts, LEGACY_SSE_PATH, McpEndpoint, STREAMABLE_HTTP_PATH};
+pub use endpoint::{DomainPorts, LEGACY_SSE_PATH, McpEndpoint, ObservedPeer, STREAMABLE_HTTP_PATH};
 
 #[cfg(test)]
 mod tests {

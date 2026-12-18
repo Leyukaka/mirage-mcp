@@ -1,6 +1,6 @@
 [package]
 name = "mirage-adapter-telemetry"
-description = "Tracing-backed EventSink for Mirage. The subscriber stays in the binary."
+description = "JSON Lines session log and wall clock for Mirage. The tracing subscriber stays in the binary."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,10 +9,11 @@ rust-version.workspace = true
 repository.workspace = true
 authors.workspace = true
 
-# tracing is intentionally absent until this adapter emits events.
-# tracing-subscriber is forbidden here as well: the composition root owns it.
+# No rmcp, axum, or tokio. tracing-subscriber stays in the composition root.
 [dependencies]
 mirage-core = { path = "../mirage-core", version = "=0.1.0" }
+serde = { version = "=1.0.230", default-features = false, features = ["derive", "std"] }
+serde_json = "=1.0.157"
 
 [lints]
 workspace = true

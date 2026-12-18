@@ -1,8 +1,8 @@
 //! Injectable clock for fabricated timestamps.
 //!
-//! The operating-system clock is an adapter concern (PR4). The domain only
-//! ships a fixed clock so tests, and a composition root that wants stable
-//! decoys, can pin the time. [`FixedClock`] does not sleep.
+//! The operating-system clock is an adapter. [`FixedClock`] is the only clock
+//! in this crate, so decoy text can be pinned. [`FixedClock`] does not sleep.
+//! Wall-clock timestamps for the session log are read by the telemetry adapter.
 
 use crate::ports::Clock;
 

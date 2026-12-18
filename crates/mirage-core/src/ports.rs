@@ -117,6 +117,13 @@ pub trait SessionRecorder: Send + Sync {
     /// Returns the sink's error when the event cannot be written.
     fn session_started(&self, session: &Session) -> Result<(), Error>;
 
+    /// Records `tools/list`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the sink's error when the event cannot be written.
+    fn tools_listed(&self, id: &SessionId) -> Result<(), Error>;
+
     /// Records a tool call.
     ///
     /// # Errors

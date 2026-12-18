@@ -759,6 +759,7 @@ name = "mirage-adapter-mcp"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-core",
  "mirage-core",
  "rmcp",
  "serde_json",
@@ -779,6 +780,8 @@ name = "mirage-adapter-telemetry"
 version = "0.1.0"
 dependencies = [
  "mirage-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -796,8 +799,10 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "clap",
+ "futures-util",
  "http-body-util",
  "mirage-adapter-mcp",
+ "mirage-adapter-telemetry",
  "mirage-core",
  "rmcp",
  "serde",

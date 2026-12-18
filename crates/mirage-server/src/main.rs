@@ -3,6 +3,7 @@
 //! Binds the configured address, serves `GET /healthz` and the MCP transports,
 //! writes JSON logs to stdout, and leaves on SIGTERM or SIGINT.
 
+mod admin;
 mod config;
 mod health;
 mod listen;
@@ -10,6 +11,9 @@ mod serve;
 
 #[cfg(test)]
 mod mcp_tests;
+
+#[cfg(test)]
+mod session_tests;
 
 use std::process::ExitCode;
 
@@ -40,7 +44,7 @@ fn main() -> ExitCode {
         }
     };
 
-    match runtime.block_on(run(cli.listen, cli.limits())) {
+    match runtime.block_on(run(cli)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "server stopped");

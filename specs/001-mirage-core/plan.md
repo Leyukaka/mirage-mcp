@@ -183,8 +183,31 @@ se lirait comme un CSPRNG, alors que ce port est interdit pour les canaris.
 `SeededRng::MAY_MINT_CANARIES` est `false`. `CanaryIssuer` (v0.3) lira
 l'entropie du système.
 
-`FixedClock` n'est pas l'horloge du système. Celle-ci reste un adaptateur de
-la PR4. La stratégie statique ne bloque pas. Les JSON fabriqués portent
+`FixedClock` n'est pas l'horloge du système. La stratégie statique ne bloque
+pas. Les JSON fabriqués portent
 `next_page_token: null` et, pour un SQL rejeté, `retryable: false`. Une
 stratégie v0.2 (tarpit, page sans fin, erreur qui se relance) sera un autre
 type sur le même trait `ResponseStrategy`, choisi par `mirage-server`.
+
+## 9. Placement de la PR4
+
+`ClockedRecorder` vit dans `mirage-core`. Il lit un `Clock` et pousse un
+`SessionEvent` vers un `EventSink`. Il n'ouvre pas de fichier et ne connaît
+pas HTTP. `SystemClock` et `SessionLog` vivent dans `mirage-adapter-telemetry`.
+Le journal est une ligne JSON par événement, sur stdout et dans
+`/var/log/mirage/sessions.jsonl` (`MIRAGE_LOG_FILE`, `-` pour s'en passer).
+Un échec disque est `Error::Storage`, pas un panic. Le processus continue sur
+stdout si le fichier ne peut pas être créé.
+
+La stratégie statique garde `FixedClock`. Les leurres restent déterministes.
+Seules les lignes de journal lisent l'horloge murale.
+
+L'adaptateur MCP appelle le recorder pour `initialize`, `tools/list` et
+`tools/call`. L'événement n'est pas recopié dans la réponse MCP. Le core ne
+gagne ni `rmcp`, ni `axum`, ni `tokio`.
+
+L'observation de l'opérateur est un second listener de `mirage-server`, pas
+une route du port 8080. Il est fermé sans `MIRAGE_ADMIN_TOKEN`. Le défaut est
+`127.0.0.1:9090` et `/_mirage/events`. Le jeton est comparé sans s'arrêter au
+premier octet différent, et il n'est pas écrit dans les logs. L'historique
+vient d'un anneau borné en mémoire. `/stream` est le suivi SSE.

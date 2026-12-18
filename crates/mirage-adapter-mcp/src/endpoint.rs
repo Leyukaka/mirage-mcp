@@ -4,13 +4,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use tokio_util::sync::CancellationToken;
 
-use mirage_core::ports::{Clock, ResponseStrategy, Rng, ToolCatalog};
+use mirage_core::ports::{ResponseStrategy, Rng, SessionRecorder, ToolCatalog};
 
 use crate::handler::MirageHandler;
+use crate::sessions::RecordingSessions;
+
+/// Socket address copied onto the HTTP request by the composition root.
+///
+/// `rmcp` keeps the request parts, including this extension, on the handler
+/// context. The adapter does not depend on the server's listener type.
+#[derive(Clone, Debug)]
+pub struct ObservedPeer(pub String);
 
 /// Streamable HTTP URL path. Clients `POST` JSON-RPC here.
 pub const STREAMABLE_HTTP_PATH: &str = "/mcp";
@@ -25,18 +32,20 @@ pub const LEGACY_SSE_PATH: &str = "/mcp";
 
 /// Domain ports the transport is allowed to call.
 ///
-/// `clock` stamps log lines. `rng` supplies a fallback session id when the
-/// HTTP session header is absent or not an identifier. Neither value is sent
-/// back to the client. `rng` is not a canary source.
+/// `recorder` receives session facts. It stamps them with its own clock; the
+/// decoy strategy keeps a separate clock so fabricated text stays
+/// deterministic. `rng` supplies a fallback session id when neither the
+/// server-assigned id nor the HTTP session header is an identifier. Neither
+/// value is sent back to the client. `rng` is not a canary source.
 pub struct DomainPorts {
     /// Catalog advertised by `tools/list`.
     pub catalog: Arc<dyn ToolCatalog>,
     /// Fabricated `tools/call` replies.
     pub strategy: Arc<dyn ResponseStrategy>,
-    /// Wall-clock reading for operator logs. Not a request deadline.
-    pub clock: Arc<dyn Clock>,
     /// Decoy stream. Not a CSPRNG and not a canary issuer.
     pub rng: Arc<dyn Rng>,
+    /// Operator log. Events are not copied into the MCP response.
+    pub recorder: Arc<dyn SessionRecorder>,
 }
 
 /// MCP routes plus the token that closes their sessions on process shutdown.
@@ -56,13 +65,14 @@ impl McpEndpoint {
     #[must_use]
     pub fn new(ports: DomainPorts, max_body_bytes: usize) -> Self {
         let shutdown = CancellationToken::new();
+        let sessions = Arc::new(RecordingSessions::new(Arc::clone(&ports.recorder)));
         let handler = MirageHandler::new(ports);
         let service = StreamableHttpService::new(
             {
                 let handler = handler.clone();
                 move || Ok(handler.clone())
             },
-            Arc::new(LocalSessionManager::default()),
+            sessions,
             StreamableHttpServerConfig::default()
                 .with_legacy_session_mode(true)
                 .with_json_response(true)

@@ -6,20 +6,27 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::Json;
+use axum::extract::{ConnectInfo, Json};
 use axum::http::StatusCode;
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::get;
-use mirage_adapter_mcp::{DomainPorts, McpEndpoint};
-use mirage_core::ports::{Clock, ResponseStrategy, ToolCatalog};
-use mirage_core::{FixedClock, InMemoryCatalog, SeededRng, StaticResponseStrategy};
+use mirage_adapter_mcp::{DomainPorts, McpEndpoint, ObservedPeer};
+use mirage_adapter_telemetry::{SessionLog, SystemClock};
+use mirage_core::ports::{Clock, EventSink, ResponseStrategy, SessionRecorder, ToolCatalog};
+use mirage_core::{
+    ClockedRecorder, FixedClock, InMemoryCatalog, SeededRng, StaticResponseStrategy,
+};
 use serde::Serialize;
 use tokio::net::TcpListener;
+use tokio::sync::broadcast;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::timeout::TimeoutLayer;
 use tracing_subscriber::EnvFilter;
 
-use crate::config::{DECOY_SEED, DECOY_UNIX_MS, Limits};
-use crate::listen::LimitedListener;
+use crate::admin;
+use crate::config::{Cli, DECOY_SEED, DECOY_UNIX_MS, Limits, LogFile};
+use crate::listen::{LimitedListener, PeerAddr};
 
 /// Process-level failure before or during `serve`.
 #[derive(Debug)]
@@ -93,63 +100,176 @@ fn mirage_max_blocking_threads() -> usize {
     8
 }
 
-/// Binds `listen` and serves until `shutdown_signal` completes.
+/// Listener options for one process. The admin socket is absent when no
+/// token was configured.
+pub(crate) struct ServeOptions {
+    pub(crate) limits: Limits,
+    pub(crate) log: Arc<SessionLog>,
+    pub(crate) admin: Option<AdminServe>,
+}
+
+/// Already-bound admin listener. The token is not displayed.
+pub(crate) struct AdminServe {
+    pub(crate) listener: TcpListener,
+    pub(crate) token: String,
+    pub(crate) path: String,
+}
+
+/// Binds the public listener and, when a token is set, the admin listener.
 ///
 /// # Errors
 ///
-/// Returns a bind or serve error. Accept-loop errors inside axum are retried
-/// by axum itself; this function returns after the shutdown future completes.
-pub(crate) async fn run(listen: SocketAddr, limits: Limits) -> Result<(), ServeError> {
+/// Returns a bind or serve error. A session file that cannot be created does
+/// not fail startup: events still go to stdout.
+pub(crate) async fn run(cli: Cli) -> Result<(), ServeError> {
+    let limits = cli.limits();
+    let log = open_session_log(&cli.log_file);
+    let listen = cli.listen;
     let listener = TcpListener::bind(listen)
         .await
         .map_err(|source| ServeError::Bind { listen, source })?;
-    serve_listener(listener, limits, shutdown_signal()).await
+    let admin = match cli.admin_token {
+        Some(token) => {
+            if !cli.admin_bind.ip().is_loopback() {
+                tracing::warn!(
+                    addr = %cli.admin_bind,
+                    "admin listener is not bound to loopback; publish it only on 127.0.0.1"
+                );
+            }
+            let admin_listen = cli.admin_bind;
+            let admin_listener =
+                TcpListener::bind(admin_listen)
+                    .await
+                    .map_err(|source| ServeError::Bind {
+                        listen: admin_listen,
+                        source,
+                    })?;
+            let path = cli.admin_path.clone();
+            tracing::info!(
+                addr = %admin_listen,
+                path = %path,
+                "admin listener enabled"
+            );
+            Some(AdminServe {
+                listener: admin_listener,
+                token: token.as_str().to_owned(),
+                path,
+            })
+        }
+        None => {
+            tracing::info!("admin listener disabled");
+            None
+        }
+    };
+    serve_listener(
+        listener,
+        ServeOptions { limits, log, admin },
+        shutdown_signal(),
+    )
+    .await
+}
+
+fn open_session_log(path: &LogFile) -> Arc<SessionLog> {
+    let LogFile::Path(path) = path else {
+        tracing::info!("session log file disabled; writing stdout only");
+        return Arc::new(SessionLog::stdout_only());
+    };
+    match SessionLog::try_with_file(path) {
+        Ok(log) => {
+            tracing::info!(path = %path.display(), "session log file open");
+            Arc::new(log)
+        }
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                path = %path.display(),
+                "session log file unavailable; writing stdout only"
+            );
+            Arc::new(SessionLog::stdout_only())
+        }
+    }
 }
 
 pub(crate) async fn serve_listener(
     listener: TcpListener,
-    limits: Limits,
+    options: ServeOptions,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), ServeError> {
     let local = listener.local_addr().map_err(ServeError::LocalAddr)?;
-    let endpoint = compose(limits.max_body_bytes)?;
+    let endpoint = compose(options.limits.max_body_bytes, Arc::clone(&options.log))?;
     tracing::info!(
         %local,
         streamable_http = "POST /mcp",
         legacy_sse = "GET /mcp",
-        max_connections = limits.max_connections,
-        max_body_bytes = limits.max_body_bytes,
-        request_timeout_secs = limits.request_timeout.as_secs(),
-        idle_timeout_secs = limits.idle_timeout.as_secs(),
+        max_connections = options.limits.max_connections,
+        max_body_bytes = options.limits.max_body_bytes,
+        request_timeout_secs = options.limits.request_timeout.as_secs(),
+        idle_timeout_secs = options.limits.idle_timeout.as_secs(),
         "mirage listening"
     );
-    let app = app(&endpoint, &limits);
-    let shutdown = async move {
+    let (stop_tx, _) = broadcast::channel::<()>(1);
+    let signal_tx = stop_tx.clone();
+    tokio::spawn(async move {
         shutdown.await;
-        endpoint.shutdown();
+        let _ = signal_tx.send(());
+    });
+
+    let app = app(&endpoint, &options.limits).into_make_service_with_connect_info::<PeerAddr>();
+    let mut public_stop = stop_tx.subscribe();
+    let public_tx = stop_tx.clone();
+    let public = async move {
+        let result = axum::serve(LimitedListener::new(listener, &options.limits), app)
+            .with_graceful_shutdown(async move {
+                let _ = public_stop.recv().await;
+                endpoint.shutdown();
+            })
+            .await;
+        let _ = public_tx.send(());
+        result
     };
-    axum::serve(LimitedListener::new(listener, &limits), app)
-        .with_graceful_shutdown(shutdown)
-        .await
-        .map_err(ServeError::Serve)
+
+    if let Some(admin) = options.admin {
+        let admin_app = admin::router(&admin.token, &admin.path, options.log);
+        let mut admin_stop = stop_tx.subscribe();
+        let admin_tx = stop_tx.clone();
+        let admin_serve = async move {
+            let result = axum::serve(admin.listener, admin_app)
+                .with_graceful_shutdown(async move {
+                    let _ = admin_stop.recv().await;
+                })
+                .await;
+            let _ = admin_tx.send(());
+            result
+        };
+        let (public_result, admin_result) = tokio::join!(public, admin_serve);
+        public_result.map_err(ServeError::Serve)?;
+        admin_result.map_err(ServeError::Serve)?;
+        return Ok(());
+    }
+
+    public.await.map_err(ServeError::Serve)
 }
 
-fn compose(max_body_bytes: usize) -> Result<McpEndpoint, ServeError> {
+fn compose(max_body_bytes: usize, log: Arc<SessionLog>) -> Result<McpEndpoint, ServeError> {
     let catalog = InMemoryCatalog::try_new().map_err(|_| ServeError::Catalog)?;
     let catalog: Arc<dyn ToolCatalog> = Arc::new(catalog);
     let rng = Arc::new(SeededRng::from_seed(DECOY_SEED));
-    let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(DECOY_UNIX_MS));
+    // Decoy text stays on the fixed clock. Session lines use the wall clock.
+    let decoy_clock: Arc<dyn Clock> = Arc::new(FixedClock::new(DECOY_UNIX_MS));
     let strategy: Arc<dyn ResponseStrategy> = Arc::new(StaticResponseStrategy::new(
         Arc::clone(&catalog),
         Arc::clone(&rng),
-        Arc::clone(&clock),
+        decoy_clock,
     ));
+    let sink: Arc<dyn EventSink> = log;
+    let recorder: Arc<dyn SessionRecorder> =
+        Arc::new(ClockedRecorder::new(Arc::new(SystemClock), sink));
     Ok(McpEndpoint::new(
         DomainPorts {
             catalog,
             strategy,
-            clock,
             rng,
+            recorder,
         },
         max_body_bytes,
     ))
@@ -159,9 +279,11 @@ fn app(endpoint: &McpEndpoint, limits: &Limits) -> Router {
     // The body limit is the outer layer: a Content-Length past the ceiling
     // becomes 413 before the handler, and before JSON parsing. The timeout
     // bounds the request future. axum::serve does not apply either.
+    // Admin routes are not mounted here. They listen on a second socket.
     Router::new()
         .route("/healthz", get(healthz))
         .merge(endpoint.router())
+        .layer(middleware::from_fn(remember_peer))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             limits.request_timeout,
@@ -177,6 +299,15 @@ pub(crate) fn test_limits() -> Limits {
         request_timeout: std::time::Duration::from_secs(mirage_core::limits::REQUEST_TIMEOUT_SECS),
         idle_timeout: std::time::Duration::from_secs(crate::config::DEFAULT_IDLE_TIMEOUT_SECS),
     }
+}
+
+async fn remember_peer(mut request: axum::extract::Request, next: Next) -> Response {
+    if let Some(ConnectInfo(addr)) = request.extensions().get::<ConnectInfo<PeerAddr>>().copied() {
+        request
+            .extensions_mut()
+            .insert(ObservedPeer(addr.0.to_string()));
+    }
+    next.run(request).await
 }
 
 async fn healthz() -> Json<HealthBody> {
@@ -284,9 +415,17 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = oneshot::channel::<()>();
         let handle = tokio::spawn(async move {
-            serve_listener(listener, test_limits(), async move {
-                let _ = rx.await;
-            })
+            serve_listener(
+                listener,
+                ServeOptions {
+                    limits: test_limits(),
+                    log: Arc::new(SessionLog::memory_only()),
+                    admin: None,
+                },
+                async move {
+                    let _ = rx.await;
+                },
+            )
             .await
         });
 
@@ -308,7 +447,11 @@ mod tests {
     }
 
     fn test_app() -> Router {
-        let endpoint = compose(test_limits().max_body_bytes).unwrap();
+        let endpoint = compose(
+            test_limits().max_body_bytes,
+            Arc::new(SessionLog::memory_only()),
+        )
+        .unwrap();
         app(&endpoint, &test_limits())
     }
 }

@@ -29,6 +29,8 @@ services:
     environment:
       MIRAGE_LISTEN: "0.0.0.0:8080"
       MIRAGE_LOG_LEVEL: info
+    # L'admin n'est pas publié ici. Voir docs/DEPLOY.md : tunnel
+    # `ssh -L 9090:127.0.0.1:9090`, jamais 0.0.0.0:9090.
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
