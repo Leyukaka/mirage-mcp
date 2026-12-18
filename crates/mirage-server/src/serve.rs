@@ -1,15 +1,25 @@
-//! HTTP server. One route, a small runtime, and a shutdown future.
+//! HTTP server. Health route, MCP transports, a small runtime, and shutdown.
 
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::Json;
+use axum::http::StatusCode;
 use axum::routing::get;
+use mirage_adapter_mcp::{DomainPorts, McpEndpoint};
+use mirage_core::ports::{Clock, ResponseStrategy, ToolCatalog};
+use mirage_core::{FixedClock, InMemoryCatalog, SeededRng, StaticResponseStrategy};
 use serde::Serialize;
 use tokio::net::TcpListener;
+use tower_http::limit::RequestBodyLimitLayer;
+use tower_http::timeout::TimeoutLayer;
 use tracing_subscriber::EnvFilter;
+
+use crate::config::{DECOY_SEED, DECOY_UNIX_MS, Limits};
+use crate::listen::LimitedListener;
 
 /// Process-level failure before or during `serve`.
 #[derive(Debug)]
@@ -29,6 +39,8 @@ pub(crate) enum ServeError {
     LocalAddr(io::Error),
     /// `axum::serve` returned an error.
     Serve(io::Error),
+    /// The in-memory catalog rejected a fixture. That is a build bug.
+    Catalog,
 }
 
 impl std::fmt::Display for ServeError {
@@ -39,6 +51,7 @@ impl std::fmt::Display for ServeError {
             Self::Bind { listen, source } => write!(formatter, "bind {listen}: {source}"),
             Self::LocalAddr(source) => write!(formatter, "local address: {source}"),
             Self::Serve(source) => write!(formatter, "serve: {source}"),
+            Self::Catalog => formatter.write_str("in-memory catalog failed to build"),
         }
     }
 }
@@ -86,30 +99,84 @@ fn mirage_max_blocking_threads() -> usize {
 ///
 /// Returns a bind or serve error. Accept-loop errors inside axum are retried
 /// by axum itself; this function returns after the shutdown future completes.
-pub(crate) async fn run(listen: SocketAddr) -> Result<(), ServeError> {
+pub(crate) async fn run(listen: SocketAddr, limits: Limits) -> Result<(), ServeError> {
     let listener = TcpListener::bind(listen)
         .await
         .map_err(|source| ServeError::Bind { listen, source })?;
-    serve_listener(listener, shutdown_signal()).await
+    serve_listener(listener, limits, shutdown_signal()).await
 }
 
 pub(crate) async fn serve_listener(
     listener: TcpListener,
+    limits: Limits,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), ServeError> {
     let local = listener.local_addr().map_err(ServeError::LocalAddr)?;
+    let endpoint = compose(limits.max_body_bytes)?;
     tracing::info!(
         %local,
-        "mirage health server listening; MCP transport is not enabled"
+        streamable_http = "POST /mcp",
+        legacy_sse = "GET /mcp",
+        max_connections = limits.max_connections,
+        max_body_bytes = limits.max_body_bytes,
+        request_timeout_secs = limits.request_timeout.as_secs(),
+        idle_timeout_secs = limits.idle_timeout.as_secs(),
+        "mirage listening"
     );
-    axum::serve(listener, app())
+    let app = app(&endpoint, &limits);
+    let shutdown = async move {
+        shutdown.await;
+        endpoint.shutdown();
+    };
+    axum::serve(LimitedListener::new(listener, &limits), app)
         .with_graceful_shutdown(shutdown)
         .await
         .map_err(ServeError::Serve)
 }
 
-fn app() -> Router {
-    Router::new().route("/healthz", get(healthz))
+fn compose(max_body_bytes: usize) -> Result<McpEndpoint, ServeError> {
+    let catalog = InMemoryCatalog::try_new().map_err(|_| ServeError::Catalog)?;
+    let catalog: Arc<dyn ToolCatalog> = Arc::new(catalog);
+    let rng = Arc::new(SeededRng::from_seed(DECOY_SEED));
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(DECOY_UNIX_MS));
+    let strategy: Arc<dyn ResponseStrategy> = Arc::new(StaticResponseStrategy::new(
+        Arc::clone(&catalog),
+        Arc::clone(&rng),
+        Arc::clone(&clock),
+    ));
+    Ok(McpEndpoint::new(
+        DomainPorts {
+            catalog,
+            strategy,
+            clock,
+            rng,
+        },
+        max_body_bytes,
+    ))
+}
+
+fn app(endpoint: &McpEndpoint, limits: &Limits) -> Router {
+    // The body limit is the outer layer: a Content-Length past the ceiling
+    // becomes 413 before the handler, and before JSON parsing. The timeout
+    // bounds the request future. axum::serve does not apply either.
+    Router::new()
+        .route("/healthz", get(healthz))
+        .merge(endpoint.router())
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            limits.request_timeout,
+        ))
+        .layer(RequestBodyLimitLayer::new(limits.max_body_bytes))
+}
+
+#[cfg(test)]
+pub(crate) fn test_limits() -> Limits {
+    Limits {
+        max_connections: mirage_core::limits::MAX_CONNECTIONS,
+        max_body_bytes: mirage_core::limits::MAX_HTTP_BODY_BYTES,
+        request_timeout: std::time::Duration::from_secs(mirage_core::limits::REQUEST_TIMEOUT_SECS),
+        idle_timeout: std::time::Duration::from_secs(crate::config::DEFAULT_IDLE_TIMEOUT_SECS),
+    }
 }
 
 async fn healthz() -> Json<HealthBody> {
@@ -167,7 +234,7 @@ mod tests {
 
     #[tokio::test]
     async fn healthz_returns_json_ok() {
-        let response = app()
+        let response = test_app()
             .oneshot(
                 Request::builder()
                     .uri("/healthz")
@@ -192,13 +259,13 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_path_is_404_and_post_is_405() {
-        let missing = app()
+        let missing = test_app()
             .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
-        let posted = app()
+        let posted = test_app()
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -217,7 +284,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = oneshot::channel::<()>();
         let handle = tokio::spawn(async move {
-            serve_listener(listener, async move {
+            serve_listener(listener, test_limits(), async move {
                 let _ = rx.await;
             })
             .await
@@ -238,5 +305,10 @@ mod tests {
     fn runtime_limits_match_the_documented_budget() {
         assert_eq!(mirage_worker_threads(), 2);
         assert_eq!(mirage_max_blocking_threads(), 8);
+    }
+
+    fn test_app() -> Router {
+        let endpoint = compose(test_limits().max_body_bytes).unwrap();
+        app(&endpoint, &test_limits())
     }
 }

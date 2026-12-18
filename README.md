@@ -9,8 +9,9 @@ aucun secret réel.
 Defensive use only. This program is not an offensive tool.
 
 La v0.1 est découpée en quatre PR. Le domaine expose les cinq outils factices
-et une stratégie de réponse statique. Le binaire n'écoute encore que
-`GET /healthz` : le protocole MCP est branché en PR3.
+et une stratégie de réponse statique. Le binaire sert `GET /healthz` et le
+protocole MCP : `POST /mcp` (HTTP streamable) et `GET /mcp` (SSE historique).
+Le journal de session est la PR4.
 
 ## Architecture
 
@@ -18,9 +19,9 @@ Le domaine (`crates/mirage-core`) ne dépend pas du transport. Les adaptateurs
 dépendent du domaine. Le binaire `mirage` est la composition root.
 
 ```
-mirage-server (binaire, aujourd'hui : /healthz)
+mirage-server (binaire : /healthz, POST /mcp, GET /mcp)
     |
-    +-- mirage-adapter-mcp          (squelette, PR3 : rmcp)
+    +-- mirage-adapter-mcp          (rmcp, HTTP streamable et SSE)
     +-- mirage-adapter-telemetry    (squelette, EventSink)
     +-- mirage-adapter-sqlite       (squelette, feature sqlite vide)
             |
@@ -44,7 +45,14 @@ Toute valeur qui ressemble à un secret contient `mirage-fake-` et
 des canaris : les canaris arrivent en v0.3, depuis l'entropie du système,
 jamais depuis ce générateur.
 
-Le binaire ne sert pas encore ces outils. Le transport MCP est la PR3.
+Le binaire les sert sur `POST /mcp`. `initialize`, `tools/list` et
+`tools/call` passent par le catalogue et la stratégie. Rien n'est exécuté sur
+l'hôte. `GET /mcp` avec `Accept: text/event-stream` est l'endpoint SSE
+historique, dans le même processus.
+
+Les horodatages affichés sont ceux d'une horloge fixe. L'horloge murale arrive
+avec le journal (PR4). La graine du générateur est une constante du binaire,
+pas un secret.
 
 ## Feuille de route
 
@@ -76,7 +84,15 @@ cargo run --locked -p mirage-server -- --listen 127.0.0.1:8080
 curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-La réponse attendue est `{"status":"ok"}`. Les logs sont du JSON sur stdout.
+La réponse de santé est `{"status":"ok"}`. Les logs sont du JSON sur stdout.
+
+| Méthode et chemin | Rôle |
+| --- | --- |
+| `GET /healthz` | Vivacité. `{"status":"ok"}`. |
+| `POST /mcp` | MCP streamable HTTP (`initialize`, `tools/list`, `tools/call`). |
+| `GET /mcp` | SSE historique (`Accept: text/event-stream`, en-tête `Mcp-Session-Id`). |
+
+Le `Host` accepté par le transport est `localhost`, `127.0.0.1` ou `::1`.
 L'image et la variante durcie sont dans [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Licence

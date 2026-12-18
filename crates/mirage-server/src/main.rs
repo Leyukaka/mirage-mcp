@@ -1,11 +1,15 @@
-//! `mirage` binary: HTTP health server and, in later revisions, the composition root.
+//! `mirage` binary: composition root.
 //!
-//! This build does not speak MCP. It binds the configured address, serves
-//! `GET /healthz`, writes JSON logs to stdout, and leaves on SIGTERM or SIGINT.
+//! Binds the configured address, serves `GET /healthz` and the MCP transports,
+//! writes JSON logs to stdout, and leaves on SIGTERM or SIGINT.
 
 mod config;
 mod health;
+mod listen;
 mod serve;
+
+#[cfg(test)]
+mod mcp_tests;
 
 use std::process::ExitCode;
 
@@ -36,7 +40,7 @@ fn main() -> ExitCode {
         }
     };
 
-    match runtime.block_on(run(cli.listen)) {
+    match runtime.block_on(run(cli.listen, cli.limits())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "server stopped");

@@ -15,6 +15,10 @@ comportement voulu, pas une vulnérabilité. Les valeurs qui ressemblent à un
 secret portent les marqueurs `mirage-fake-` et `not-a-credential`, et les
 hôtes fabriqués sont sous `.invalid`. Ce ne sont pas des canaris.
 
+`POST /mcp` et `GET /mcp` exposent ce leurre. Le listener refuse un corps
+au-delà de 64 Kio, une 65e connexion simultanée, et une requête qui dépasse
+15 s. Aucune de ces réponses n'exécute l'argument du client.
+
 ## Ce qui n'est pas un secret
 
 Les jetons canaris, quand une version ultérieure les émettra, sont créés à
