@@ -2,7 +2,8 @@
 
 Mirage est un honeypot **défensif**. L'image répond à `GET /healthz`, parle
 MCP sur `POST /mcp` (HTTP streamable) et `GET /mcp` (SSE historique), et écrit
-des logs JSON sur stdout. Les outils ne lisent pas l'hôte. Construisez l'image
+des logs JSON sur stdout. Chaque session MCP est aussi une ligne JSON dans
+`/var/log/mirage/sessions.jsonl`. Les outils ne lisent pas l'hôte. Construisez l'image
 vous-même. Le projet ne publie pas d'image et n'a aucun secret à injecter.
 
 Ne placez pas de clé, de jeton cloud ou de `.env` réel sur la machine. Les
@@ -21,7 +22,7 @@ Les commandes supposent un clone de la branche de cette PR :
 ```bash
 git clone https://github.com/Leyukaka/mirage-mcp.git
 cd mirage-mcp
-git checkout cursor/001-pr3-mcp-transport-65cb
+git checkout cursor/001-pr4-session-log-10b6
 ```
 
 ## 2. Construire
@@ -93,7 +94,7 @@ numériquement). Le volume nommé `mirage-logs` est initialisé avec le contenu
 de `/var/log/mirage` et donc avec ce propriétaire.
 
 Pour un montage du disque de l'hôte, le répertoire doit être à cet UID, sinon
-le processus ne pourra pas y écrire quand la PR4 ajoutera le fichier :
+le processus ne pourra pas y écrire le fichier de session :
 
 ```bash
 mkdir -p "$PWD/mirage-logs"
@@ -103,8 +104,10 @@ sudo chown 65532:65532 "$PWD/mirage-logs"
 Remplacez alors `-v mirage-logs:/var/log/mirage` par
 `-v "$PWD/mirage-logs:/var/log/mirage"`.
 
-Cette PR n'écrit pas de session dans ce dossier. Il contient un `README` qui
-le dit. Les logs d'exploitation sont sur stdout.
+Le processus y ajoute `sessions.jsonl` (une ligne JSON par événement), avec
+les droits de l'UID 65532. Les mêmes lignes partent sur stdout. Si le
+répertoire n'est pas inscriptible, le processus continue et n'écrit que sur
+stdout. `MIRAGE_LOG_FILE=-` désactive le fichier.
 
 ## 4. Compose
 
@@ -157,6 +160,10 @@ peut varier). Un reverse proxy doit envoyer `Host: 127.0.0.1`.
 | `MIRAGE_MAX_BODY_BYTES` | `65536` | Corps HTTP maximal, refusé avant le parse JSON. 1 à 65536. |
 | `MIRAGE_REQUEST_TIMEOUT_SECS` | `15` | Délai d'une requête. 1 à 15. |
 | `MIRAGE_IDLE_TIMEOUT_SECS` | `15` | Délai sans octet lu ni écrit sur une connexion. 1 à 60. |
+| `MIRAGE_LOG_FILE` | `/var/log/mirage/sessions.jsonl` | Fichier JSON Lines des sessions. `-` ou `off` : stdout seulement. |
+| `MIRAGE_ADMIN_BIND` | `127.0.0.1:9090` | Second listener. Ignoré sans jeton. Dans un conteneur publié, `0.0.0.0:9090` pour que `-p 127.0.0.1:9090:9090` l'atteigne. |
+| `MIRAGE_ADMIN_PATH` | `/_mirage/events` | Chemin de l'historique. Le flux vivant est ce chemin plus `/stream`. |
+| `MIRAGE_ADMIN_TOKEN` | absent | Sans cette variable le listener admin n'est pas lié. Ne pas l'écrire dans un fichier suivi par git. Le processus ne la journalise pas. |
 
 Le port publié sur l'hôte est celui de `-p` (ici `127.0.0.1:8080`). Le changer
 ne demande pas de reconstruire l'image.
@@ -165,14 +172,14 @@ ne demande pas de reconstruire l'image.
 
 ## 7. Où sont les logs
 
-| Destination | Maintenant (PR1) | Plus tard (PR4) |
-| --- | --- | --- |
-| stdout | JSON du serveur. `docker logs mirage`, ou le volume de logs du démon Docker (`/var/lib/docker/containers/…`). | Les événements de session en JSON Lines, en plus. |
-| `/var/log/mirage` | README seulement. | Fichier JSON Lines, même UID 65532. |
+| Destination | Contenu |
+| --- | --- |
+| stdout | JSON du serveur, et les événements de session en JSON Lines. `docker logs mirage`. |
+| `/var/log/mirage/sessions.jsonl` | Les mêmes lignes de session. UID 65532, mode `0640` à la création. |
 
 Rotation : `max-size=10m` et `max-file=3` sur le pilote `json-file` (commande
 `docker run` ci-dessus, et le fichier compose). Ce plafond borne stdout. Il ne
-remplace pas une rotation du fichier de la PR4 : prévoyez `logrotate` sur
+remplace pas une rotation de `sessions.jsonl` : prévoyez `logrotate` sur
 l'hôte pour le montage bind, en copiant puis en tronquant, sans tuer le
 processus.
 
@@ -207,5 +214,62 @@ processus.
 
 Pas de lecture de fichiers, pas de commande, pas de variable d'environnement
 réelle, pas de canari. Les cinq outils répondent avec des données fabriquées.
-Le journal de session (fichier et stdout) est la PR suivante. Les limites de
-conteneur restent celles du tableau ci-dessus.
+Le journal décrit la session ; il n'est pas renvoyé au client MCP. Les limites
+de conteneur restent celles du tableau ci-dessus.
+
+## 10. Podman rootless et observation
+
+L'admin n'est pas une route du port 8080. C'est un second listener, fermé
+tant que `MIRAGE_ADMIN_TOKEN` n'est pas posé. Sur une machine où le binaire
+tourne directement, le défaut `127.0.0.1:9090` suffit. Dans un conteneur, la
+boucle locale du conteneur n'est pas celle de l'hôte : le processus écoute
+`0.0.0.0:9090` **dans** le conteneur, et l'hôte ne publie ce port que sur
+`127.0.0.1`.
+
+Ne pas utiliser `--network host` : le MCP écoute `0.0.0.0:8080` et serait
+exposé. Ne pas publier `0.0.0.0:9090` sur l'hôte.
+
+Le jeton reste dans l'environnement du shell. Il n'est pas écrit dans cette
+page. Podman le reçoit avec `-e MIRAGE_ADMIN_TOKEN` sans le recopier dans la
+ligne de commande.
+
+```bash
+podman build -t mirage:local .
+mkdir -p "$PWD/mirage-logs"
+podman unshare chown 65532:65532 "$PWD/mirage-logs"
+
+podman run -d \
+  --name mirage \
+  --read-only \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges \
+  --memory=256m \
+  --cpus=1 \
+  --pids-limit=128 \
+  --ulimit=nofile=1024:2048 \
+  --tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m \
+  -v "$PWD/mirage-logs:/var/log/mirage:Z" \
+  -p 127.0.0.1:8080:8080 \
+  -p 127.0.0.1:9090:9090 \
+  -e MIRAGE_LISTEN=0.0.0.0:8080 \
+  -e MIRAGE_ADMIN_BIND=0.0.0.0:9090 \
+  -e MIRAGE_ADMIN_PATH=/_mirage/events \
+  -e MIRAGE_LOG_FILE=/var/log/mirage/sessions.jsonl \
+  -e MIRAGE_ADMIN_TOKEN \
+  localhost/mirage:local
+```
+
+Depuis votre poste, le tunnel n'ouvre que la boucle locale de l'hôte :
+
+```bash
+ssh -L 9090:127.0.0.1:9090 user@vps
+curl -fsS -H "Authorization: Bearer $MIRAGE_ADMIN_TOKEN" \
+  http://127.0.0.1:9090/_mirage/events
+curl -N -H "Authorization: Bearer $MIRAGE_ADMIN_TOKEN" \
+  http://127.0.0.1:9090/_mirage/events/stream
+```
+
+`GET /_mirage/events` renvoie les événements récents (`?limit=` et
+`?session_id=`, `?format=jsonl` pour des lignes). `GET /_mirage/events/stream`
+est le flux SSE. Un jeton absent ou faux répond 401. Un autre chemin répond
+404. Le même chemin sur le port 8080 répond 404 : l'admin n'y est pas monté.

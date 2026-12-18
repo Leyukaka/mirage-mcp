@@ -430,6 +430,8 @@ pub enum SessionEventKind {
         #[serde(skip_serializing_if = "Option::is_none", default)]
         canary: Option<CanaryToken>,
     },
+    /// The client asked for `tools/list`. No arguments in this revision.
+    ToolsListed,
     /// The client invoked a tool. `arguments` are what the client sent.
     ToolCalled {
         /// Tool name.
@@ -462,6 +464,16 @@ impl SessionEvent {
                 peer: session.peer().clone(),
                 canary: session.canary().cloned(),
             },
+        }
+    }
+
+    /// Event for `tools/list`. `at_unix_ms` comes from a [`crate::ports::Clock`].
+    #[must_use]
+    pub fn tools_listed(session_id: &SessionId, at_unix_ms: u64) -> Self {
+        Self {
+            session_id: session_id.clone(),
+            at_unix_ms,
+            kind: SessionEventKind::ToolsListed,
         }
     }
 

@@ -13,7 +13,8 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use axum::serve::Listener;
+use axum::extract::connect_info::Connected;
+use axum::serve::{IncomingStream, Listener};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -26,6 +27,18 @@ pub(crate) struct LimitedListener {
     permits: Arc<Semaphore>,
     max_connections: usize,
     idle: Duration,
+}
+
+/// Peer address observed by the limited listener. A local type so the
+/// `Connected` impl is allowed. The MCP adapter reads [`mirage_adapter_mcp::ObservedPeer`],
+/// which the composition root copies from this value.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PeerAddr(pub SocketAddr);
+
+impl Connected<IncomingStream<'_, LimitedListener>> for PeerAddr {
+    fn connect_info(stream: IncomingStream<'_, LimitedListener>) -> Self {
+        Self(*stream.remote_addr())
+    }
 }
 
 impl LimitedListener {

@@ -28,6 +28,7 @@ pub mod json_blob;
 pub mod limits;
 pub mod model;
 pub mod ports;
+pub mod recorder;
 pub mod rng;
 pub mod strategy;
 
@@ -45,6 +46,7 @@ pub use model::{
     ClientInfo, PeerInfo, Session, SessionEvent, SessionEventKind, ToolCall, ToolDescriptor,
     ToolResponse,
 };
+pub use recorder::ClockedRecorder;
 pub use rng::SeededRng;
 pub use strategy::StaticResponseStrategy;
 

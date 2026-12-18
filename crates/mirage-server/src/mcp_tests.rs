@@ -21,8 +21,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 
+use mirage_adapter_telemetry::SessionLog;
+
 use crate::config::{DECOY_SEED, DECOY_UNIX_MS, Limits};
-use crate::serve::{ServeError, serve_listener};
+use crate::serve::{ServeError, ServeOptions, serve_listener};
 
 const TOOL_NAMES: [&str; 5] = [
     "read_file",
@@ -44,9 +46,17 @@ async fn spawn(limits: Limits) -> Running {
     assert!(addr.ip().is_loopback());
     let (shutdown, rx) = oneshot::channel();
     let handle = tokio::spawn(async move {
-        serve_listener(listener, limits, async move {
-            let _ = rx.await;
-        })
+        serve_listener(
+            listener,
+            ServeOptions {
+                limits,
+                log: Arc::new(SessionLog::memory_only()),
+                admin: None,
+            },
+            async move {
+                let _ = rx.await;
+            },
+        )
         .await
     });
     let ready = tokio::time::timeout(Duration::from_secs(3), async {

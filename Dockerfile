@@ -41,7 +41,7 @@ RUN find crates -name '*.rs' -exec touch {} + \
     && cargo build --release --locked --offline --bin mirage \
     && mkdir -p /export/bin /export/log \
     && cp target/release/mirage /export/bin/mirage \
-    && printf '%s\n' 'Mirage log directory. The process runs as uid 65532. This build logs JSON to stdout. Session files arrive in a later version.' > /export/log/README \
+    && printf '%s\n' 'Mirage log directory. The process runs as uid 65532. Session JSON lines are appended to sessions.jsonl when this directory is writable. The same lines are written to stdout.' > /export/log/README \
     && chown -R 65532:65532 /export
 
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
@@ -59,7 +59,7 @@ ENV MIRAGE_LISTEN=0.0.0.0:8080 \
 STOPSIGNAL SIGTERM
 
 LABEL org.opencontainers.image.title="mirage" \
-      org.opencontainers.image.description="Defensive MCP honeypot (health server skeleton)" \
+      org.opencontainers.image.description="Defensive MCP honeypot" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.source="https://github.com/Leyukaka/mirage-mcp"
 

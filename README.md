@@ -11,7 +11,9 @@ Defensive use only. This program is not an offensive tool.
 La v0.1 est découpée en quatre PR. Le domaine expose les cinq outils factices
 et une stratégie de réponse statique. Le binaire sert `GET /healthz` et le
 protocole MCP : `POST /mcp` (HTTP streamable) et `GET /mcp` (SSE historique).
-Le journal de session est la PR4.
+Chaque session est un journal JSON Lines, sur stdout et dans
+`/var/log/mirage/sessions.jsonl`. Un second listener, fermé sans jeton, sert
+l'historique à l'opérateur sur `127.0.0.1:9090`.
 
 ## Architecture
 
@@ -22,7 +24,7 @@ dépendent du domaine. Le binaire `mirage` est la composition root.
 mirage-server (binaire : /healthz, POST /mcp, GET /mcp)
     |
     +-- mirage-adapter-mcp          (rmcp, HTTP streamable et SSE)
-    +-- mirage-adapter-telemetry    (squelette, EventSink)
+    +-- mirage-adapter-telemetry    (horloge murale, JSON Lines)
     +-- mirage-adapter-sqlite       (squelette, feature sqlite vide)
             |
             v
@@ -50,9 +52,10 @@ Le binaire les sert sur `POST /mcp`. `initialize`, `tools/list` et
 l'hôte. `GET /mcp` avec `Accept: text/event-stream` est l'endpoint SSE
 historique, dans le même processus.
 
-Les horodatages affichés sont ceux d'une horloge fixe. L'horloge murale arrive
-avec le journal (PR4). La graine du générateur est une constante du binaire,
-pas un secret.
+Les textes fabriqués restent sur une horloge fixe, pour que deux appels
+identiques donnent le même leurre. Le journal, lui, est horodaté avec
+l'horloge du système. La graine du générateur est une constante du binaire,
+pas un secret. Le journal n'est pas renvoyé au client.
 
 ## Feuille de route
 
@@ -84,7 +87,10 @@ cargo run --locked -p mirage-server -- --listen 127.0.0.1:8080
 curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-La réponse de santé est `{"status":"ok"}`. Les logs sont du JSON sur stdout.
+La réponse de santé est `{"status":"ok"}`. Les logs d'exploitation et les
+lignes de session sont du JSON sur stdout. Le fichier de session suit
+`MIRAGE_LOG_FILE` (défaut `/var/log/mirage/sessions.jsonl`, `-` pour le
+couper). L'observation admin n'écoute que si `MIRAGE_ADMIN_TOKEN` est défini.
 
 | Méthode et chemin | Rôle |
 | --- | --- |

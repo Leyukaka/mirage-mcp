@@ -1,6 +1,8 @@
 //! Process configuration. Flags override the environment, which overrides defaults.
 
+use std::fmt;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
@@ -19,6 +21,16 @@ pub(crate) const DEFAULT_IDLE_TIMEOUT_SECS: u64 = REQUEST_TIMEOUT_SECS;
 /// Upper bound for `--idle-timeout-secs`. Operators can only shorten it.
 const MAX_IDLE_TIMEOUT_SECS: u64 = 60;
 
+/// Default session file. An empty value, `-`, or `off` disables the file.
+pub(crate) const DEFAULT_LOG_FILE: &str = "/var/log/mirage/sessions.jsonl";
+
+/// Admin listener. Bound only when [`AdminToken`] is set, and only used by
+/// that second socket. It is not mounted on [`DEFAULT_LISTEN`].
+pub(crate) const DEFAULT_ADMIN_BIND: &str = "127.0.0.1:9090";
+
+/// History route on the admin listener. The live tail is this path plus `/stream`.
+pub(crate) const DEFAULT_ADMIN_PATH: &str = "/_mirage/events";
+
 /// Seed of the decoy generator. Not a secret and not a canary.
 pub(crate) const DECOY_SEED: u64 = 0x004D_4952_4147_4501;
 
@@ -32,7 +44,7 @@ pub(crate) const DECOY_UNIX_MS: u64 = 1_700_000_000_000;
     version = env!("CARGO_PKG_VERSION"),
     propagate_version = true,
     about = "Honeypot MCP défensif",
-    long_about = "Mirage est un leurre défensif. Il ne contre-attaque pas et ne renvoie pas de vrais secrets.\nGET /healthz vérifie la vivacité. POST /mcp parle MCP (HTTP streamable). GET /mcp est l'endpoint SSE historique."
+    long_about = "Mirage est un leurre défensif. Il ne contre-attaque pas et ne renvoie pas de vrais secrets.\nGET /healthz vérifie la vivacité. POST /mcp parle MCP (HTTP streamable). GET /mcp est l'endpoint SSE historique.\nLe journal de session est du JSON Lines sur stdout et, par défaut, dans le fichier de log.\nL'observation admin est un second listener, fermé tant que MIRAGE_ADMIN_TOKEN n'est pas posé."
 )]
 pub(crate) struct Cli {
     /// Sous-commande. Sans sous-commande, le serveur démarre.
@@ -98,6 +110,72 @@ pub(crate) struct Cli {
         value_parser = parse_idle_timeout
     )]
     pub(crate) idle_timeout_secs: u64,
+
+    /// Fichier JSON Lines des sessions. `-` ou `off` ne crée pas de fichier.
+    #[arg(
+        long,
+        env = "MIRAGE_LOG_FILE",
+        default_value = DEFAULT_LOG_FILE,
+        global = true,
+        value_parser = parse_log_file
+    )]
+    pub(crate) log_file: LogFile,
+
+    /// Adresse du listener d'observation. Ignorée sans jeton.
+    #[arg(
+        long,
+        env = "MIRAGE_ADMIN_BIND",
+        default_value = DEFAULT_ADMIN_BIND,
+        global = true,
+        value_parser = parse_listen
+    )]
+    pub(crate) admin_bind: SocketAddr,
+
+    /// Chemin du journal sur le listener d'observation.
+    #[arg(
+        long,
+        env = "MIRAGE_ADMIN_PATH",
+        default_value = DEFAULT_ADMIN_PATH,
+        global = true,
+        value_parser = parse_admin_path
+    )]
+    pub(crate) admin_path: String,
+
+    /// Active le listener d'observation. Absent : le listener n'est pas lié.
+    /// La valeur n'est pas journalisée.
+    #[arg(
+        long,
+        env = "MIRAGE_ADMIN_TOKEN",
+        global = true,
+        hide_env_values = true,
+        value_parser = parse_admin_token
+    )]
+    pub(crate) admin_token: Option<AdminToken>,
+}
+
+/// Operator token for the admin listener. `Debug` redacts it.
+#[derive(Clone)]
+pub(crate) struct AdminToken(String);
+
+impl AdminToken {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for AdminToken {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("AdminToken([redacted])")
+    }
+}
+
+/// Session file selection. `-` and `off` disable the file; stdout stays on.
+#[derive(Clone, Debug)]
+pub(crate) enum LogFile {
+    /// Do not open a file.
+    Disabled,
+    /// Append JSON lines to this path.
+    Path(PathBuf),
 }
 
 /// Ceilings applied in front of `axum::serve`.
@@ -174,6 +252,46 @@ fn parse_bounded_u64(raw: &str, min: u64, max: u64, label: &str) -> Result<u64, 
     Ok(value)
 }
 
+fn parse_log_file(raw: &str) -> Result<LogFile, String> {
+    if raw.is_empty() || raw == "-" || raw.eq_ignore_ascii_case("off") {
+        return Ok(LogFile::Disabled);
+    }
+    if raw.len() > 512 || raw.chars().any(char::is_control) {
+        return Err("log file path is invalid".into());
+    }
+    Ok(LogFile::Path(PathBuf::from(raw)))
+}
+
+fn parse_admin_path(raw: &str) -> Result<String, String> {
+    let reserved = raw == "/" || raw == "/mcp" || raw == "/healthz";
+    let bad = raw.len() > 128
+        || !raw.starts_with('/')
+        || raw.starts_with("//")
+        || raw.ends_with('/')
+        || raw.contains("..")
+        || raw.contains('?')
+        || raw.contains('#')
+        || raw.contains('\\')
+        || raw.contains(':')
+        || raw.contains('*')
+        || raw.contains('{')
+        || raw.contains('}')
+        || raw.chars().any(char::is_control)
+        || reserved;
+    if bad {
+        return Err("admin path is invalid".into());
+    }
+    Ok(raw.to_owned())
+}
+
+fn parse_admin_token(raw: &str) -> Result<AdminToken, String> {
+    let ascii = raw.bytes().all(|byte| (0x21..=0x7e).contains(&byte));
+    if raw.is_empty() || raw.len() > 256 || !ascii {
+        return Err("admin token is invalid".into());
+    }
+    Ok(AdminToken(raw.to_owned()))
+}
+
 fn parse_listen(raw: &str) -> Result<SocketAddr, String> {
     if raw.len() > 128 || raw.chars().any(char::is_control) {
         return Err("listen address is too long or contains a control character".into());
@@ -210,6 +328,16 @@ mod tests {
             limits.idle_timeout,
             Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECS)
         );
+        assert!(matches!(
+            cli.log_file,
+            LogFile::Path(ref path) if path == std::path::Path::new(DEFAULT_LOG_FILE)
+        ));
+        assert!(cli.admin_token.is_none());
+        assert_eq!(
+            cli.admin_bind,
+            DEFAULT_ADMIN_BIND.parse::<SocketAddr>().unwrap()
+        );
+        assert_eq!(cli.admin_path, DEFAULT_ADMIN_PATH);
     }
 
     #[test]
@@ -243,6 +371,39 @@ mod tests {
         assert!(Cli::try_parse_from(["mirage", "--request-timeout-secs", "16"]).is_err());
         assert!(Cli::try_parse_from(["mirage", "--idle-timeout-secs", "0"]).is_err());
         assert!(Cli::try_parse_from(["mirage", "--idle-timeout-secs", "61"]).is_err());
+        assert!(Cli::try_parse_from(["mirage", "--admin-token", ""]).is_err());
+        assert!(Cli::try_parse_from(["mirage", "--admin-token", "has space"]).is_err());
+        assert!(Cli::try_parse_from(["mirage", "--admin-path", "/mcp"]).is_err());
+        assert!(Cli::try_parse_from(["mirage", "--admin-bind", "127.0.0.1:0"]).is_err());
+        assert!(Cli::try_parse_from(["mirage", "--log-file", &"a".repeat(600)]).is_err());
+    }
+
+    #[test]
+    fn log_file_can_be_disabled_and_the_token_is_not_in_debug() {
+        let disabled = Cli::try_parse_from(["mirage", "--log-file", "-"]).unwrap();
+        assert!(matches!(disabled.log_file, LogFile::Disabled));
+        let off = Cli::try_parse_from(["mirage", "--log-file", "off"]).unwrap();
+        assert!(matches!(off.log_file, LogFile::Disabled));
+
+        let cli = Cli::try_parse_from([
+            "mirage",
+            "--admin-token",
+            "test-admin-token",
+            "--admin-bind",
+            "127.0.0.1:9091",
+            "--admin-path",
+            "/_mirage/events",
+            "--log-file",
+            "/tmp/mirage-sessions.jsonl",
+        ])
+        .unwrap();
+        assert_eq!(
+            cli.admin_token.as_ref().unwrap().as_str(),
+            "test-admin-token"
+        );
+        let rendered = format!("{cli:?}");
+        assert!(rendered.contains("redacted"));
+        assert!(!rendered.contains("test-admin-token"));
     }
 
     #[test]

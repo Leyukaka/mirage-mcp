@@ -250,43 +250,48 @@ loopback.
 
 ### T026 — `SessionRecorder` de domaine
 
-Implémentation qui horodate avec `Clock` et émet un `SessionEvent` vers un
-`EventSink`.
+- [x] Implémentation qui horodate avec `Clock` et émet un `SessionEvent` vers un
+  `EventSink`.
 
 Accepté quand un sink de test reçoit début, appel, réponse et fin, dans cet
 ordre, avec les bons ids.
 
 ### T027 — Adaptateur JSON Lines
 
-Un `EventSink` qui sérialise un événement par ligne. Les sauts de ligne du
-contenu fabriqué sont échappés par JSON, pas écrits bruts.
+- [x] Un `EventSink` qui sérialise un événement par ligne. Les sauts de ligne du
+  contenu fabriqué sont échappés par JSON, pas écrits bruts.
 
 Accepté quand une réponse contenant `\n` tient sur une seule ligne du fichier.
 
 ### T028 — Stdout et fichier
 
-Écrire sur stdout et sous le répertoire de logs (défaut `/var/log/mirage` dans
-l'image). Créer le fichier avec les droits de l'UID du processus. Ne pas
-planter si le fichier est absent en local : documenter la variable.
+- [x] Écrire sur stdout et sous le répertoire de logs (défaut `/var/log/mirage` dans
+  l'image). Créer le fichier avec les droits de l'UID du processus. Ne pas
+  planter si le fichier est absent en local : documenter la variable.
 
 Accepté quand les deux destinations reçoivent la même ligne, ou que l'échec
 disque est une erreur de sink et pas un panic.
 
 ### T029 — Champs
 
-Chaque ligne contient : id de session, adresse IP observée, User-Agent,
-`clientInfo` (nom et version), horodatage, nom d'outil, arguments, texte de
-réponse, drapeau d'erreur.
+- [x] Chaque ligne contient : id de session, adresse IP observée, User-Agent,
+  `clientInfo` (nom et version), horodatage, nom d'outil, arguments, texte de
+  réponse, drapeau d'erreur.
 
 Accepté quand un test décode la ligne et retrouve ces champs. L'environnement
 du processus n'est pas dans la ligne.
 
 ### T030 — Tests du journal
 
-Sans réseau. Un catalogue factice et une horloge fixe suffisent.
+- [x] Sans réseau pour le domaine. Un catalogue factice et une horloge fixe
+  suffisent. Le binaire est en plus exercé sur `127.0.0.1`.
 
 Accepté quand `cargo test --workspace --locked` passe hors ligne et que T009
 passe encore.
+
+Le binaire ouvre en plus, seulement si `MIRAGE_ADMIN_TOKEN` est posé, un
+second listener (défaut `127.0.0.1:9090`, chemin `/_mirage/events`). Il n'est
+pas monté sur le port MCP. Le jeton n'est pas journalisé.
 
 ## Ordre
 

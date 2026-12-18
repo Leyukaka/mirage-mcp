@@ -1,18 +1,30 @@
-//! Event sink that will forward [`mirage_core::SessionEvent`] through `tracing`.
+//! Session log for Mirage (tasks T026–T029).
 //!
-//! The tracing *subscriber* (JSON on stdout) belongs to the `mirage` binary,
-//! not to this crate. This skeleton implements the port and returns
-//! [`mirage_core::Error::NotImplemented`] so a premature wire-up fails loudly
-//! instead of dropping events.
+//! [`SystemClock`] reads the wall clock for telemetry timestamps. Decoy
+//! responses keep the fixed clock supplied by the composition root.
+//! [`SessionLog`] is the [`EventSink`](mirage_core::ports::EventSink): one
+//! JSON line per event, on stdout and on an optional file, plus a bounded
+//! ring the admin listener reads. [`TracingEventSink`] stays unimplemented.
+//! The tracing subscriber still belongs to the `mirage` binary.
+//!
+//! This crate does not depend on `rmcp`, `axum`, or `tokio`.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+
+mod clock;
+mod log;
 
 use mirage_core::Error;
 use mirage_core::model::SessionEvent;
 use mirage_core::ports::EventSink;
 
-/// Future tracing sink. Constructing it does not install a subscriber.
+pub use clock::SystemClock;
+pub use log::{RING_CAPACITY, SessionLog};
+
+/// Tracing sink kept as an explicit gap. Constructing it does not install a
+/// subscriber, and [`EventSink::emit`] returns
+/// [`mirage_core::Error::NotImplemented`].
 #[derive(Debug, Default)]
 pub struct TracingEventSink;
 
@@ -42,7 +54,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn emit_is_explicitly_unimplemented() {
+    fn tracing_emit_is_explicitly_unimplemented() {
         let session = Session::new(
             SessionId::new("sess-1").unwrap(),
             0,
