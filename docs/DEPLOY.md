@@ -1,7 +1,8 @@
 # Déployer Mirage sur un VPS
 
-Mirage est un honeypot **défensif**. Cette image ne parle pas encore MCP :
-elle répond à `GET /healthz` et écrit des logs JSON sur stdout. Construisez-la
+Mirage est un honeypot **défensif**. L'image répond à `GET /healthz`, parle
+MCP sur `POST /mcp` (HTTP streamable) et `GET /mcp` (SSE historique), et écrit
+des logs JSON sur stdout. Les outils ne lisent pas l'hôte. Construisez l'image
 vous-même. Le projet ne publie pas d'image et n'a aucun secret à injecter.
 
 Ne placez pas de clé, de jeton cloud ou de `.env` réel sur la machine. Les
@@ -20,7 +21,7 @@ Les commandes supposent un clone de la branche de cette PR :
 ```bash
 git clone https://github.com/Leyukaka/mirage-mcp.git
 cd mirage-mcp
-git checkout cursor/001-spec-skeleton-docker-56b7
+git checkout cursor/001-pr3-mcp-transport-65cb
 ```
 
 ## 2. Construire
@@ -131,12 +132,20 @@ Réponse attendue :
 {"status":"ok"}
 ```
 
-`docker logs` montre des lignes JSON (`mirage health server listening`).
-`docker inspect` passe à `healthy` après le premier `HEALTHCHECK` (sous 30 s,
-délai de grâce 5 s). L'image n'a pas de shell : le check exécute
-`/usr/local/bin/mirage healthcheck`.
+`docker logs` montre des lignes JSON (`mirage listening`, avec
+`streamable_http` et `legacy_sse`). `docker inspect` passe à `healthy` après
+le premier `HEALTHCHECK` (sous 30 s, délai de grâce 5 s). L'image n'a pas de
+shell : le check exécute `/usr/local/bin/mirage healthcheck`.
 
-Un autre chemin répond 404. MCP n'est pas monté : aucun endpoint d'outils.
+| URL dans le conteneur | Rôle |
+| --- | --- |
+| `GET http://127.0.0.1:8080/healthz` | `{"status":"ok"}`. |
+| `POST http://127.0.0.1:8080/mcp` | MCP streamable HTTP. |
+| `GET http://127.0.0.1:8080/mcp` | SSE historique. `Accept: text/event-stream` et `Mcp-Session-Id` après `initialize`. |
+
+Les deux transports MCP tournent dans le même processus. Un chemin inconnu
+répond 404. Le `Host` accepté est `localhost`, `127.0.0.1` ou `::1` (le port
+peut varier). Un reverse proxy doit envoyer `Host: 127.0.0.1`.
 
 ## 6. Variables
 
@@ -144,6 +153,10 @@ Un autre chemin répond 404. MCP n'est pas monté : aucun endpoint d'outils.
 | --- | --- | --- |
 | `MIRAGE_LISTEN` | `0.0.0.0:8080` | Adresse **dans** le conteneur. Laissez `0.0.0.0` pour que `-p` atteigne le processus. `127.0.0.1` dans le conteneur rendrait le port publié injoignable. |
 | `MIRAGE_LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug`, `trace` ou `off`. Pas une directive libre. |
+| `MIRAGE_MAX_CONNECTIONS` | `64` | Connexions TCP simultanées. La suivante est fermée sans réponse HTTP. 1 à 64. |
+| `MIRAGE_MAX_BODY_BYTES` | `65536` | Corps HTTP maximal, refusé avant le parse JSON. 1 à 65536. |
+| `MIRAGE_REQUEST_TIMEOUT_SECS` | `15` | Délai d'une requête. 1 à 15. |
+| `MIRAGE_IDLE_TIMEOUT_SECS` | `15` | Délai sans octet lu ni écrit sur une connexion. 1 à 60. |
 
 Le port publié sur l'hôte est celui de `-p` (ici `127.0.0.1:8080`). Le changer
 ne demande pas de reconstruire l'image.
@@ -192,6 +205,7 @@ processus.
 
 ## 9. Ce que cette image ne fait pas
 
-Pas d'outils MCP, pas de lecture de fichiers, pas de commande, pas de canari.
-Brancher un agent dessus aujourd'hui ne montre qu'un HTTP de santé. Les PR
-suivantes ajoutent le protocole, derrière les mêmes limites de conteneur.
+Pas de lecture de fichiers, pas de commande, pas de variable d'environnement
+réelle, pas de canari. Les cinq outils répondent avec des données fabriquées.
+Le journal de session (fichier et stdout) est la PR suivante. Les limites de
+conteneur restent celles du tableau ci-dessus.

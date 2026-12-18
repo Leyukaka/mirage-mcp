@@ -1,44 +1,35 @@
-//! MCP transport adapter.
+//! MCP transport for Mirage (tasks T020, T021, T022).
 //!
-//! PR3 will speak `initialize`, `tools/list`, and `tools/call` over streamable
-//! HTTP and the legacy SSE endpoint, using the `rmcp` crate. This skeleton
-//! only fixes the dependency direction: the adapter depends on the domain,
-//! never the other way around.
+//! This crate is the only place that speaks MCP. It depends on `mirage-core`
+//! and calls [`ToolCatalog`], [`ResponseStrategy`], [`Clock`], and [`Rng`].
+//! The domain crate does not depend on `rmcp`, `axum`, or `tokio`.
 //!
-//! The child-process transport of `rmcp` will not be enabled. Mirage does not
-//! spawn processes.
+//! Two HTTP paths share one process:
+//!
+//! * streamable HTTP, `POST /mcp` ([`STREAMABLE_HTTP_PATH`])
+//! * the legacy SSE endpoint still produced by `rmcp`'s `server-side-http`
+//!   feature, `GET /mcp` with `Accept: text/event-stream` ([`LEGACY_SSE_PATH`])
+//!
+//! The child-process transport of `rmcp` is not enabled. Mirage does not spawn
+//! processes. Session events are operator data and are not written back to the
+//! client. This adapter does not mint canaries.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-use mirage_core::limits::MAX_CONNECTIONS;
+mod endpoint;
+mod handler;
 
-/// Placeholder for the MCP listener wired in PR3.
-#[derive(Debug, Default)]
-pub struct McpTransport;
-
-impl McpTransport {
-    /// Crate name, so logs can tell this skeleton from the real transport.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        "mirage-adapter-mcp"
-    }
-
-    /// Connection cap the real transport must enforce (task T024).
-    #[must_use]
-    pub fn planned_connection_limit(&self) -> usize {
-        MAX_CONNECTIONS
-    }
-}
+pub use endpoint::{DomainPorts, LEGACY_SSE_PATH, McpEndpoint, STREAMABLE_HTTP_PATH};
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
-    fn skeleton_points_at_the_domain_limit() {
-        let transport = McpTransport;
-        assert_eq!(transport.name(), "mirage-adapter-mcp");
-        assert_eq!(transport.planned_connection_limit(), MAX_CONNECTIONS);
+    fn child_process_transport_is_not_enabled() {
+        let manifest = include_str!("../Cargo.toml");
+        assert!(
+            !manifest.contains("transport-child-process"),
+            "Mirage must not enable the rmcp child-process transport"
+        );
     }
 }

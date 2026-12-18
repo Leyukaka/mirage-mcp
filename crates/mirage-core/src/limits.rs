@@ -1,10 +1,9 @@
-//! Resource ceilings shared by the domain and, later, the HTTP adapter.
+//! Resource ceilings shared by the domain and the HTTP adapter.
 //!
-//! The HTTP server of this revision enforces these only where it already
-//! touches the data (health checks have no body worth capping). The MCP
-//! adapter (PR3, task T024) must reject a request body larger than
-//! [`MAX_HTTP_BODY_BYTES`] before it parses JSON, and must cap concurrent
-//! connections at [`MAX_CONNECTIONS`].
+//! The MCP listener rejects a body larger than [`MAX_HTTP_BODY_BYTES`] before
+//! JSON parsing, caps concurrent connections at [`MAX_CONNECTIONS`], and stops
+//! a request that outlives [`REQUEST_TIMEOUT_SECS`]. Those checks live in the
+//! transport, in front of `axum::serve`. This crate only stores the numbers.
 
 /// Maximum length of a tool name, in bytes.
 pub const MAX_TOOL_NAME_LEN: usize = 64;
